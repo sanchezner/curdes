@@ -31,6 +31,35 @@ void launch_baseline(const float* d_weights, float* d_returns, int N, uint32_t s
 	baseline_kernel<<<blocks, threads_per_block>>>(d_weights, d_returns, N, seed, generation, steps);
 }
 
+__global__ void coalesced_kernel(const float* weights, float* returns, int N, uint32_t seed, uint32_t generation, int steps) {
+	int t = blockIdx.x * blockDim.x + threadIdx.x;
+	int num_threads = N * episodes_per_member;
+
+	if (t >= num_threads) {
+		return;
+	}
+
+	int member = t % N;
+	int episode = t / N;
+
+	float w[param_count];
+	for (int p = 0; p < param_count; p++) {
+		w[p] = weights[p * N + member]; // now param-major; adjacent threads in a warp now read consecutive 4B floats letting the device coalesce all 32 reads into 128B sectors instead of 1024B sectors
+	}
+
+	float score = run_episode<float>(w, seed, generation, episode, steps, nullptr);
+
+	returns[member * episodes_per_member + episode] = score;
+}
+
+void launch_coalesced(const float* d_weights, float* d_returns, int N, uint32_t seed, uint32_t generation, int steps) {
+	int num_threads = N * episodes_per_member;
+	int threads_per_block = 128;
+	int blocks = (num_threads + threads_per_block - 1) / threads_per_block;
+
+	coalesced_kernel<<<blocks, threads_per_block>>>(d_weights, d_returns, N, seed, generation, steps);
+}
+
 __global__ void build_weights_kernel(const float* base, float* weights, int N, uint32_t seed, uint32_t generation, bool param_major) {
 	int member = blockIdx.x * blockDim.x + threadIdx.x;
 

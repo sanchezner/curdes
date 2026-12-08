@@ -11,7 +11,33 @@
 #include "verify.h"
 #include "kernels.h"
 
-static std::vector<float> run_baseline_gpu(const std::vector<float>& weights, int N, uint32_t seed, uint32_t generation) {
+static const char* get_version_name(KernelVersion v) {
+	switch (v) {
+		case KernelVersion::Baseline:
+			return "baseline";
+		case KernelVersion::Coalesced:
+			return "coalesced";
+	}
+
+	return "unknown";
+}
+
+static Layout get_layout(KernelVersion v) {
+	return (v == KernelVersion::Coalesced) ? Layout::ParamMajor : Layout::MemberMajor;
+}
+
+static void launch_rollout(KernelVersion v, const float* d_weights, float* d_returns, int N, uint32_t seed, uint32_t generation, int steps) {
+	switch (v) {
+		case KernelVersion::Baseline:
+			launch_baseline(d_weights, d_returns, N, seed, generation, steps);
+			break;
+		case KernelVersion::Coalesced:
+			launch_coalesced(d_weights, d_returns, N, seed, generation, steps);
+			break;
+	}
+}
+
+static std::vector<float> run_gpu(KernelVersion version, const std::vector<float>& weights, int N, uint32_t seed, uint32_t generation) {
 	const int total = N * episodes_per_member;
 
 	float* d_weights = nullptr;
@@ -21,7 +47,7 @@ static std::vector<float> run_baseline_gpu(const std::vector<float>& weights, in
 	cudaMalloc((void**)&d_returns, total * sizeof(float));
 	cudaMemcpy(d_weights, weights.data(), weights.size() * sizeof(float), cudaMemcpyHostToDevice);
 
-	launch_baseline(d_weights, d_returns, N, seed, generation, default_steps);
+	launch_rollout(version, d_weights, d_returns, N, seed, generation, default_steps);
 	cudaGetLastError();
 	cudaDeviceSynchronize();
 
@@ -45,28 +71,30 @@ static std::vector<float> make_check_base(uint32_t seed) {
 	return base;
 }
 
-static bool run_check(int N, uint32_t seed, bool inject_bug) {
+static bool run_check(KernelVersion version, int N, uint32_t seed, bool inject_bug) {
 	const uint32_t generation = 0;
 
 	std::vector<float> base = make_check_base(seed);
-	std::vector<float> weights = build_weights(base, seed, generation, N, Layout::MemberMajor);
-	std::vector<float> gpu_returns = run_baseline_gpu(weights, N, seed, generation);
+	std::vector<float> weights_ref = build_weights(base, seed, generation, N, Layout::MemberMajor);
+	std::vector<float> weights_gpu = build_weights(base, seed, generation, N, get_layout(version));
+	std::vector<float> gpu_returns = run_gpu(version, weights_gpu, N, seed, generation);
 
-	return check_episodes(weights, gpu_returns, N, seed, generation, inject_bug);
+	return check_episodes(weights_ref, gpu_returns, N, seed, generation, inject_bug);
 }
 
-static int run_bench(int N, uint32_t seed, int reps, bool skip_check) {
+static int run_bench(KernelVersion version, int N, uint32_t seed, int reps, bool skip_check) {
 	const uint32_t generation = 0;
 	const int warmup = 3;
 	const int total = N * episodes_per_member;
 
 	std::vector<float> base = make_check_base(seed);
-	std::vector<float> weights = build_weights(base, seed, generation, N, Layout::MemberMajor);
+	std::vector<float> weights_ref = build_weights(base, seed, generation, N, Layout::MemberMajor);
+	std::vector<float> weights_gpu = build_weights(base, seed, generation, N, get_layout(version));
 
 	if (!skip_check) {
-		std::vector<float> gpu_returns = run_baseline_gpu(weights, N, seed, generation);
+		std::vector<float> gpu_returns = run_gpu(version, weights_gpu, N, seed, generation);
 
-		if (!check_episodes(weights, gpu_returns, N, seed, generation, false)) {
+		if (!check_episodes(weights_ref, gpu_returns, N, seed, generation, false)) {
 			printf("correctness check failed, not timing\n");
 			return 2;
 		}
@@ -74,9 +102,9 @@ static int run_bench(int N, uint32_t seed, int reps, bool skip_check) {
 
 	float* d_weights = nullptr;
 	float* d_returns = nullptr;
-	cudaMalloc((void**)&d_weights, weights.size() * sizeof(float));
+	cudaMalloc((void**)&d_weights, weights_gpu.size() * sizeof(float));
 	cudaMalloc((void**)&d_returns, total * sizeof(float));
-	cudaMemcpy(d_weights, weights.data(), weights.size() * sizeof(float), cudaMemcpyHostToDevice);
+	cudaMemcpy(d_weights, weights_gpu.data(), weights_gpu.size() * sizeof(float), cudaMemcpyHostToDevice);
 
 	cudaEvent_t start;
 	cudaEvent_t stop;
@@ -84,7 +112,7 @@ static int run_bench(int N, uint32_t seed, int reps, bool skip_check) {
 	cudaEventCreate(&stop);
 
 	for (int i = 0; i < warmup; i++) {
-		launch_baseline(d_weights, d_returns, N, seed, generation, default_steps);
+		launch_rollout(version, d_weights, d_returns, N, seed, generation, default_steps);
 	}
 	cudaGetLastError();
 	cudaDeviceSynchronize();
@@ -93,7 +121,7 @@ static int run_bench(int N, uint32_t seed, int reps, bool skip_check) {
 
 	for (int r = 0; r < reps; r++) {
 		cudaEventRecord(start);
-		launch_baseline(d_weights, d_returns, N, seed, generation, default_steps);
+		launch_rollout(version, d_weights, d_returns, N, seed, generation, default_steps);
 		cudaEventRecord(stop);
 		cudaEventSynchronize(stop);
 		cudaEventElapsedTime(&ms[r], start, stop);
@@ -107,7 +135,7 @@ static int run_bench(int N, uint32_t seed, int reps, bool skip_check) {
 	long long actual_steps = 0;
 
 	for (int m = 0; m < N; m++) {
-		const float* w = &weights[m * param_count];
+		const float* w = &weights_ref[m * param_count];
 		for (int e = 0; e < episodes_per_member; e++) {
 			int landing_step = -1;
 			run_episode<float>(w, seed, generation, e, default_steps, nullptr, gravity, &landing_step);
@@ -117,7 +145,7 @@ static int run_bench(int N, uint32_t seed, int reps, bool skip_check) {
 
 	double episode_steps = static_cast<double>(actual_steps);
 
-	printf("baseline kernel, N = %d (%d episodes), seed = %u, %d timed runs after %d warm-up\n", N, total, seed, reps, warmup);
+	printf("%s, N = %d (%d episodes), seed = %u, %d timed runs after %d warm-up\n", get_version_name(version), N, total, seed, reps, warmup);
 	printf("	min %.4f ms	median %.4f ms	max %.4f ms\n", ms.front(), median, ms.back());
 	printf("	median throughput: %.1f million episode-steps per second\n", episode_steps / (median * 1e-3) / 1e6);
 
@@ -206,13 +234,22 @@ int main(int argc, char** argv) {
 
 	bool inject_bug = false;
 	bool skip_check = false;
+	KernelVersion version = KernelVersion::Baseline;
 	for (int i = 2; i < argc; i++) {
 		if (std::strcmp(argv[i], "--inject-bug") == 0) {
 			inject_bug = true;
-		}
-
-		if (std::strcmp(argv[i], "--skip-check") == 0) {
+		} else if (std::strcmp(argv[i], "--skip-check") == 0) {
 			skip_check = true;
+		} else if (std::strcmp(argv[i], "--kernel") == 0 && i + 1 < argc) {
+			if (std::strcmp(argv[i + 1], "baseline") == 0) {
+				version = KernelVersion::Baseline;
+			} else if (std::strcmp(argv[i + 1], "coalesced") == 0) {
+				version = KernelVersion::Coalesced;
+			} else {
+				printf("unknown kernel: %s\n", argv[i + 1]);
+				return 1;
+			}
+			i++;
 		}
 	}
 
@@ -226,7 +263,7 @@ int main(int argc, char** argv) {
 
 		for (int N : sizes) {
 			for (uint32_t seed : seeds) {
-				if (!run_check(N, seed, inject_bug)) {
+				if (!run_check(version, N, seed, inject_bug)) {
 					all_pass = false;
 				}
 			}
@@ -252,7 +289,7 @@ int main(int argc, char** argv) {
 			return 1;
 		}
 
-		return run_check(N, seed, inject_bug) ? 0 : 2;
+		return run_check(version, N, seed, inject_bug) ? 0 : 2;
 	}
 
 	if (std::strcmp(argv[1], "bench") == 0) {
@@ -265,7 +302,7 @@ int main(int argc, char** argv) {
 			return 1;
 		}
 
-		return run_bench(N, seed, reps, skip_check);
+		return run_bench(version, N, seed, reps, skip_check);
 	}
 
 	if (std::strcmp(argv[1], "train") == 0) {
