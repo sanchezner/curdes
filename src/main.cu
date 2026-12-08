@@ -17,13 +17,15 @@ static const char* get_version_name(KernelVersion v) {
 			return "baseline";
 		case KernelVersion::Coalesced:
 			return "coalesced";
+		case KernelVersion::Tiled:
+			return "tiled";
 	}
 
 	return "unknown";
 }
 
 static Layout get_layout(KernelVersion v) {
-	return (v == KernelVersion::Coalesced) ? Layout::ParamMajor : Layout::MemberMajor;
+	return (v == KernelVersion::Coalesced) ? Layout::ParamMajor : Layout::MemberMajor; // tiled uses Layout::MemberMajor
 }
 
 static void launch_rollout(KernelVersion v, const float* d_weights, float* d_returns, int N, uint32_t seed, uint32_t generation, int steps) {
@@ -33,6 +35,9 @@ static void launch_rollout(KernelVersion v, const float* d_weights, float* d_ret
 			break;
 		case KernelVersion::Coalesced:
 			launch_coalesced(d_weights, d_returns, N, seed, generation, steps);
+			break;
+		case KernelVersion::Tiled:
+			launch_tiled(d_weights, d_returns, N, seed, generation, steps);
 			break;
 	}
 }
@@ -245,6 +250,8 @@ int main(int argc, char** argv) {
 				version = KernelVersion::Baseline;
 			} else if (std::strcmp(argv[i + 1], "coalesced") == 0) {
 				version = KernelVersion::Coalesced;
+			} else if (std::strcmp(argv[i + 1], "tiled") == 0) {
+				version = KernelVersion::Tiled;
 			} else {
 				printf("unknown kernel: %s\n", argv[i + 1]);
 				return 1;

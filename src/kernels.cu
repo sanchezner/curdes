@@ -60,6 +60,45 @@ void launch_coalesced(const float* d_weights, float* d_returns, int N, uint32_t 
 	coalesced_kernel<<<blocks, threads_per_block>>>(d_weights, d_returns, N, seed, generation, steps);
 }
 
+__global__ void tiled_kernel(const float* weights, float* returns, int N, uint32_t seed, uint32_t generation, int steps) {
+	constexpr int warps_per_block = 4;
+	__shared__ float s_w[warps_per_block][param_count];
+
+	int warp_in_block = threadIdx.x / 32;
+	int lane = threadIdx.x % 32;
+	int member = blockIdx.x * warps_per_block + warp_in_block;
+
+	if (member >= N) {
+		return;
+	}
+
+	const float* g_w = &weights[member * param_count];
+	for (int p = lane; p < param_count; p += 32 ) {
+		s_w[warp_in_block][p] = g_w[p];
+	}
+	__syncwarp();
+
+	State<float> s = init<float>(seed, generation, lane);
+	const float* w = s_w[warp_in_block];
+
+	for (int i = 0; i < steps; i++) {
+		step(s, w);
+		if (__all_sync(0xFFFFFFFFu, s.landed)) { // waits for all 32 episodes in the warp to have s.landed == true
+			break;
+		}
+	}
+
+	returns[member * episodes_per_member + lane] = returns_from(s);
+}
+
+void launch_tiled(const float* d_weights, float* d_returns, int N, uint32_t seed, uint32_t generation, int steps) {
+	constexpr int warps_per_block = 4;
+	int threads_per_block = warps_per_block * 32;
+	int blocks = (N + warps_per_block - 1) / warps_per_block;
+
+	tiled_kernel<<<blocks, threads_per_block>>>(d_weights, d_returns, N, seed, generation, steps);
+}
+
 __global__ void build_weights_kernel(const float* base, float* weights, int N, uint32_t seed, uint32_t generation, bool param_major) {
 	int member = blockIdx.x * blockDim.x + threadIdx.x;
 
