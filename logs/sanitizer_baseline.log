@@ -1,0 +1,8 @@
+========= COMPUTE-SANITIZER
+N = 6, seed = 1
+  rel L2, GPU float vs CPU double:	1.026e-07	(limit 1.0e-04)
+  max abs diff:				3.627e-06	at member 1, episode 25
+  [diagnostic] CPU float vs doubl:	1.026e-07
+  [diagnostic] GPU float vs CPU float: 0.000e+00
+  result: PASS
+========= ERROR SUMMARY: 0 errors
