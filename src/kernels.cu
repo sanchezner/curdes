@@ -99,6 +99,51 @@ void launch_tiled(const float* d_weights, float* d_returns, int N, uint32_t seed
 	tiled_kernel<<<blocks, threads_per_block>>>(d_weights, d_returns, N, seed, generation, steps);
 }
 
+__global__ void coarsened_kernel(const float* weights, float* returns, int N, uint32_t seed, uint32_t generation, int steps) {
+	constexpr int C = 4;
+	constexpr int ep_groups = episodes_per_member / C;
+
+	int t = blockIdx.x *  blockDim.x + threadIdx.x;
+	int num_threads = N * ep_groups;
+
+	if (t >= num_threads) {
+		return;
+	}
+
+	int member = t % N;
+	int ep_start = (t / N) * C;
+
+	float w[param_count];
+	for (int p = 0; p < param_count; p++) {
+		w[p] = weights[p * N + member];
+	}
+
+	unsigned mask = __activemask(); // 0xFFFFFFFFu deadlocked; this ensures only the remaining active lanes participate in the vote
+
+	for (int c = 0; c < C; c++) {
+		int episode = ep_start + c;
+		State<float> s = init<float>(seed, generation, episode);
+
+		for (int i = 0; i < steps; i++) {
+			step(s, w);
+			if (__all_sync(mask, s.landed)) {
+				break;
+			}
+		}
+
+		returns[member * episodes_per_member + episode] = returns_from(s);
+	}
+}
+
+void launch_coarsened(const float* d_weights, float* d_returns, int N, uint32_t seed, uint32_t generation, int steps) {
+	const int C = 4;
+	int num_threads = N * (episodes_per_member / C);
+	int threads_per_block = 128;
+	int blocks = (num_threads + threads_per_block - 1) / threads_per_block;
+
+	coarsened_kernel<<<blocks, threads_per_block>>>(d_weights, d_returns, N, seed, generation, steps);
+}
+
 __global__ void build_weights_kernel(const float* base, float* weights, int N, uint32_t seed, uint32_t generation, bool param_major) {
 	int member = blockIdx.x * blockDim.x + threadIdx.x;
 
