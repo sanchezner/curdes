@@ -67,9 +67,13 @@ compute-sanitizer ./rocket check-one 100 1 --kernel baseline
 ```
 
 ### Multi-GPU Scaling (2x NVIDIA L4)
-Submit the Slurm batch script (that requests 2 L4 GPUs on one node):
+Submit the Slurm batch script (that requests 2 L4 GPUs on one node) and read the generated `logs/multi_gpu_<job_id>.log`:
 ```bash
-sbatch bench_multi.slurm
+sbatch bench_multi.slurm // will output "Submitted batch job <job_id>"
+```
+20-ish seconds later...
+```bash
+cat logs/multi_gpu_<job_id>.log
 ```
 
 Or run on a 2-GPU allocation:
