@@ -23,12 +23,12 @@ __global__ void baseline_kernel(const float* weights, float* returns, int N, uin
 	returns[member * episodes_per_member + episode] = score;
 }
 
-void launch_baseline(const float* d_weights, float* d_returns, int N, uint32_t seed, uint32_t generation, int steps) {
+void launch_baseline(const float* d_weights, float* d_returns, int N, uint32_t seed, uint32_t generation, int steps, cudaStream_t stream) {
 	int num_threads = N * episodes_per_member;
 	int threads_per_block = 128;
 	int blocks = (num_threads + threads_per_block - 1) / threads_per_block;
 
-	baseline_kernel<<<blocks, threads_per_block>>>(d_weights, d_returns, N, seed, generation, steps);
+	baseline_kernel<<<blocks, threads_per_block, 0, stream>>>(d_weights, d_returns, N, seed, generation, steps);
 }
 
 __global__ void coalesced_kernel(const float* weights, float* returns, int N, uint32_t seed, uint32_t generation, int steps) {

@@ -1,0 +1,56 @@
+GPU 0: NVIDIA L4 (UUID: GPU-0a925c3a-7fd5-a0fd-9e13-4480b66dc4d8)
+GPU 1: NVIDIA L4 (UUID: GPU-c180dbc0-1646-4424-9910-20ff500ab81c)
+rm -f *.o rocket train_cpu
+nvcc -O3 -std=c++17 -arch=sm_89 --use_fast_math -c src/main.cu -o main.o
+nvcc -O3 -std=c++17 -arch=sm_89 --use_fast_math -c src/kernels.cu -o kernels.o
+nvcc -O3 -std=c++17 -arch=sm_89 --use_fast_math -x cu -c src/es.cpp -o es.o
+nvcc -O3 -std=c++17 -arch=sm_89 --use_fast_math -x cu -c src/verify.cpp -o verify.o
+nvcc -O3 -std=c++17 -arch=sm_89 --use_fast_math -o rocket main.o kernels.o es.o verify.o
+GPU: NVIDIA L4 (sm_89), 58 SMs
+CUDA runtime 13.2, driver 13.2
+	update cosine sim:			1.000000	(limit 0.99)
+N = 10240, seed = 1
+  rel L2, GPU float vs CPU double:	2.162e-07	(limit 1.0e-04)
+  max abs diff:				9.742e-04	at member 8836, episode 19
+  [diagnostic] CPU float vs double:	2.154e-07
+  [diagnostic] GPU float vs CPU float: 1.085e-07
+  result: PASS
+baseline, N = 10240 (327680 episodes), seed = 1, 20 timed runs after 3 warm-up
+	min 1.1366 ms	median 1.1407 ms	max 1.1446 ms
+	median throughput: 71813.3 million episode-steps per second
+GPU: NVIDIA L4 (sm_89), 58 SMs
+CUDA runtime 13.2, driver 13.2
+	update cosine sim:			1.000000	(limit 0.99)
+N = 10240, seed = 1
+  rel L2, GPU float vs CPU double:	2.162e-07	(limit 1.0e-04)
+  max abs diff:				9.742e-04	at member 8836, episode 19
+  [diagnostic] CPU float vs double:	2.154e-07
+  [diagnostic] GPU float vs CPU float: 1.085e-07
+  result: PASS
+multi-gpu (2 GPUS), N = 10240 (327680 episodes), seed = 1, 20 timed runs after 3 warm-up
+	total:	min 0.6515 ms	median 0.6527 ms	max 1 ms
+	comput: median 0.5901 ms	comm (P2P gather): median 0.0626 ms (9.6% of total)
+GPU: NVIDIA L4 (sm_89), 58 SMs
+CUDA runtime 13.2, driver 13.2
+	update cosine sim:			1.000000	(limit 0.99)
+N = 40960, seed = 1
+  rel L2, GPU float vs CPU double:	2.162e-07	(limit 1.0e-04)
+  max abs diff:				9.809e-04	at member 24997, episode 3
+  [diagnostic] CPU float vs double:	2.156e-07
+  [diagnostic] GPU float vs CPU float: 1.087e-07
+  result: PASS
+baseline, N = 40960 (1310720 episodes), seed = 1, 20 timed runs after 3 warm-up
+	min 4.4749 ms	median 5.3678 ms	max 5.5900 ms
+	median throughput: 61045.4 million episode-steps per second
+GPU: NVIDIA L4 (sm_89), 58 SMs
+CUDA runtime 13.2, driver 13.2
+	update cosine sim:			1.000000	(limit 0.99)
+N = 40960, seed = 1
+  rel L2, GPU float vs CPU double:	2.162e-07	(limit 1.0e-04)
+  max abs diff:				9.809e-04	at member 24997, episode 3
+  [diagnostic] CPU float vs double:	2.156e-07
+  [diagnostic] GPU float vs CPU float: 1.087e-07
+  result: PASS
+multi-gpu (2 GPUS), N = 40960 (1310720 episodes), seed = 1, 20 timed runs after 3 warm-up
+	total:	min 2.4133 ms	median 2.4789 ms	max 3 ms
+	comput: median 2.3203 ms	comm (P2P gather): median 0.1579 ms (6.4% of total)

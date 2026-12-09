@@ -4,6 +4,7 @@
 #include <vector>
 #include <cuda_runtime.h>
 #include <algorithm>
+#include <chrono>
 #include "config.h"
 #include "rng.h"
 #include "sim.h"
@@ -66,6 +67,67 @@ static std::vector<float> run_gpu(KernelVersion version, const std::vector<float
 
 	cudaFree(d_weights);
 	cudaFree(d_returns);
+
+	return returns;
+}
+
+static void sync_streams(const std::vector<cudaStream_t>& streams) {
+	for (size_t d = 0; d < streams.size(); d++) {
+		cudaSetDevice(static_cast<int>(d));
+		cudaStreamSynchronize(streams[d]);
+	}
+}
+
+static std::vector<float> run_gpu_multi(int num_gpus, const std::vector<float>& weights, int N, uint32_t seed, uint32_t generation) {
+	const int total = N  * episodes_per_member;
+	std::vector<int> counts(num_gpus);
+	std::vector<int> offsets(num_gpus);
+	int base_n = N / num_gpus;
+	int rem = N % num_gpus;
+	for (int d = 0; d < num_gpus; d++) {
+		counts[d] = base_n + (d < rem ? 1 : 0);
+		offsets[d] = (d == 0) ? 0 : offsets[d - 1] + counts[d - 1];
+	}
+
+	std::vector<float*> d_weights(num_gpus, nullptr);
+	std::vector<float*> d_returns(num_gpus, nullptr);
+	std::vector<cudaStream_t> streams(num_gpus);
+
+	for (int d = 0; d < num_gpus; d++) {
+		cudaSetDevice(d);
+		cudaStreamCreate(&streams[d]);
+		cudaMalloc(&d_weights[d], counts[d] * param_count * sizeof(float));
+		size_t ret_bytes = (d == 0 ? total : counts[d] * episodes_per_member) * sizeof(float);
+		cudaMalloc(&d_returns[d], ret_bytes);
+		cudaMemcpyAsync(d_weights[d], &weights[offsets[d] * param_count], counts[d] * param_count * sizeof(float), cudaMemcpyHostToDevice, streams[d]);
+	}
+
+	for (int d = 0; d < num_gpus; d++) {
+		cudaSetDevice(d);
+		launch_baseline(d_weights[d], d_returns[d], counts[d], seed, generation, default_steps, streams[d]);
+	}
+
+	for (int d = 1; d < num_gpus; d++) {
+		cudaSetDevice(d);
+		cudaStreamSynchronize(streams[d]);
+		cudaMemcpyPeerAsync(&d_returns[0][offsets[d] * episodes_per_member], 0, d_returns[d], d, counts[d] * episodes_per_member * sizeof(float), streams[d]);
+	}
+
+	for (int d = 0; d < num_gpus; d++) {
+		cudaSetDevice(d);
+		cudaStreamSynchronize(streams[d]);
+	}
+
+	std::vector<float> returns(total);
+	cudaSetDevice(0);
+	cudaMemcpy(returns.data(), d_returns[0], total * sizeof(float), cudaMemcpyDeviceToHost);
+
+	for (int d = 0; d < num_gpus; d++) {
+		cudaSetDevice(d);
+		cudaStreamDestroy(streams[d]);
+		cudaFree(d_weights[d]);
+		cudaFree(d_returns[d]);
+	}
 
 	return returns;
 }
@@ -167,6 +229,97 @@ static int run_bench(KernelVersion version, int N, uint32_t seed, int reps, bool
 	return 0;
 }
 
+static int run_bench_multi(int num_gpus, int N, uint32_t seed, int reps, bool skip_check) {
+	const uint32_t generation = 0;
+	const int warmup = 3;
+	const int total = N * episodes_per_member;
+
+	std::vector<float> base = make_check_base(seed);
+	std::vector<float> weights = build_weights(base, seed, generation, N, Layout::MemberMajor);
+
+	if (!skip_check) {
+		std::vector<float> gpu_returns = run_gpu_multi(num_gpus, weights, N, seed, generation);
+		if (!check_episodes(weights, gpu_returns, N, seed, generation, false)) {
+			printf("correctness check failed, not timing\n");
+		}
+	}
+
+	std::vector<int> counts(num_gpus);
+	std::vector<int> offsets(num_gpus);
+	int base_n = N / num_gpus;
+	int rem = N % num_gpus;
+	for (int d = 0; d < num_gpus; d++) {
+		counts[d] = base_n + (d < rem ? 1 : 0);
+		offsets[d] = (d == 0) ? 0 : offsets[d - 1] + counts[d - 1];
+	}
+
+	std::vector<float*> d_weights(num_gpus, nullptr);
+	std::vector<float*> d_returns(num_gpus, nullptr);
+	std::vector<cudaStream_t> streams(num_gpus);
+
+	for (int d = 0; d < num_gpus; d++) {
+		cudaSetDevice(d);
+		cudaStreamCreate(&streams[d]);
+		cudaMalloc(&d_weights[d], counts[d] * param_count * sizeof(float));
+		size_t ret_bytes = (d == 0 ? total : counts[d] * episodes_per_member) * sizeof(float);
+		cudaMalloc(&d_returns[d], ret_bytes);
+		cudaMemcpy(d_weights[d], &weights[offsets[d] * param_count], counts[d] * param_count * sizeof(float), cudaMemcpyHostToDevice);
+	}
+
+	for (int i = 0; i < warmup; i++) {
+		for (int d = 0; d < num_gpus; d++) {
+			cudaSetDevice(d);
+			launch_baseline(d_weights[d], d_returns[d], counts[d], seed, generation, default_steps, streams[d]);
+		}
+		sync_streams(streams);
+	}
+
+	std::vector<double> compute_ms(reps);
+	std::vector<double> comm_ms(reps);
+	std::vector<double> total_ms(reps);
+
+	for (int r = 0; r < reps; r++) {
+		auto t0 = std::chrono::steady_clock::now();
+		for (int d = 0; d < num_gpus; d++) {
+			cudaSetDevice(d);
+			launch_baseline(d_weights[d], d_returns[d], counts[d], seed, generation, default_steps, streams[d]);
+		}
+		sync_streams(streams);
+		auto t1 = std::chrono::steady_clock::now();
+
+		for (int d = 1; d < num_gpus; d++) {
+			cudaSetDevice(d);
+			cudaMemcpyPeerAsync(&d_returns[0][offsets[d] * episodes_per_member], 0, d_returns[d], d, counts[d] * episodes_per_member * sizeof(float), streams[d]);
+		}
+		sync_streams(streams);
+		auto t2 = std::chrono::steady_clock::now();
+
+		compute_ms[r] = std::chrono::duration<double, std::milli>(t1 - t0).count();
+		comm_ms[r] = std::chrono::duration<double, std::milli>(t2 - t1).count();
+		total_ms[r] = std::chrono::duration<double, std::milli>(t2 - t0).count();
+	}
+
+	std::sort(compute_ms.begin(), compute_ms.end());
+	std::sort(comm_ms.begin(), comm_ms.end());
+	std::sort(total_ms.begin(), total_ms.end());
+
+	double med_comp = compute_ms[reps / 2];
+	double med_comm = comm_ms[reps / 2];
+	double med_total = total_ms[reps / 2];
+
+	printf("multi-gpu (%d GPUS), N = %d (%d episodes), seed = %u, %d timed runs after %d warm-up\n", num_gpus, N, total, seed, reps, warmup);
+	printf("	total:	min %.4f ms	median %.4f ms	max %.f ms\n", total_ms.front(), med_total, total_ms.back());
+	printf("	comput: median %.4f ms	comm (P2P gather): median %.4f ms (%.1f%% of total)\n", med_comp, med_comm, 100.0 * med_comm / med_total);
+
+	for (int d = 0; d < num_gpus; d++) {
+		cudaSetDevice(d);
+		cudaStreamDestroy(streams[d]);
+		cudaFree(d_weights[d]);
+		cudaFree(d_returns[d]);
+	}
+	return 0;
+}
+
 static int run_train(int N, uint32_t seed, int generations) {
 	const int total = N * episodes_per_member;
 
@@ -244,12 +397,17 @@ int main(int argc, char** argv) {
 
 	bool inject_bug = false;
 	bool skip_check = false;
+	int num_gpus = 1;
 	KernelVersion version = KernelVersion::Baseline;
+
 	for (int i = 2; i < argc; i++) {
 		if (std::strcmp(argv[i], "--inject-bug") == 0) {
 			inject_bug = true;
 		} else if (std::strcmp(argv[i], "--skip-check") == 0) {
 			skip_check = true;
+		} else if (std::strcmp(argv[i], "--gpus") == 0 && i + 1 < argc) {
+			num_gpus = std::atoi(argv[i + 1]);
+			i++;
 		} else if (std::strcmp(argv[i], "--kernel") == 0 && i + 1 < argc) {
 			if (std::strcmp(argv[i + 1], "baseline") == 0) {
 				version = KernelVersion::Baseline;
@@ -314,6 +472,18 @@ int main(int argc, char** argv) {
 		if (N < 1 || reps < 1) {
 			printf("N and reps must be at least 1\n");
 			return 1;
+		}
+
+		int available_gpus = 0;
+		cudaGetDeviceCount(&available_gpus);
+
+		if (num_gpus > available_gpus) {
+			printf("requested %d GPUs, but only got %d available\n", num_gpus, available_gpus);
+			return 1;
+		}
+
+		if (num_gpus > 1) {
+			return run_bench_multi(num_gpus, N, seed, reps, skip_check);
 		}
 
 		return run_bench(version, N, seed, reps, skip_check);
