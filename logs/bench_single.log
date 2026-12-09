@@ -1,0 +1,48 @@
+GPU: NVIDIA L4 (sm_89), 58 SMs
+CUDA runtime 13.2, driver 13.2
+	update cosine sim:			1.000000	(limit 0.99)
+N = 10240, seed = 1
+  rel L2, GPU float vs CPU double:	2.134e-07	(limit 1.0e-04)
+  max abs diff:				9.742e-04	at member 8836, episode 19
+  [diagnostic] CPU float vs double:	2.154e-07
+  [diagnostic] GPU float vs CPU float: 8.415e-08
+  result: PASS
+baseline, N = 10240 (327680 episodes), seed = 1, 20 timed runs after 3 warm-up
+	min 1.8844 ms	median 2.0654 ms	max 2.3347 ms
+	median throughput: 39663.5 million episode-steps per second
+GPU: NVIDIA L4 (sm_89), 58 SMs
+CUDA runtime 13.2, driver 13.2
+	update cosine sim:			1.000000	(limit 0.99)
+N = 10240, seed = 1
+  rel L2, GPU float vs CPU double:	2.134e-07	(limit 1.0e-04)
+  max abs diff:				9.742e-04	at member 8836, episode 19
+  [diagnostic] CPU float vs double:	2.154e-07
+  [diagnostic] GPU float vs CPU float: 8.415e-08
+  result: PASS
+coalesced, N = 10240 (327680 episodes), seed = 1, 20 timed runs after 3 warm-up
+	min 1.9098 ms	median 1.9261 ms	max 2.3224 ms
+	median throughput: 42530.6 million episode-steps per second
+GPU: NVIDIA L4 (sm_89), 58 SMs
+CUDA runtime 13.2, driver 13.2
+	update cosine sim:			1.000000	(limit 0.99)
+N = 10240, seed = 1
+  rel L2, GPU float vs CPU double:	2.134e-07	(limit 1.0e-04)
+  max abs diff:				9.742e-04	at member 8836, episode 19
+  [diagnostic] CPU float vs double:	2.154e-07
+  [diagnostic] GPU float vs CPU float: 8.415e-08
+  result: PASS
+tiled, N = 10240 (327680 episodes), seed = 1, 20 timed runs after 3 warm-up
+	min 3.6953 ms	median 4.2287 ms	max 4.4492 ms
+	median throughput: 19372.4 million episode-steps per second
+GPU: NVIDIA L4 (sm_89), 58 SMs
+CUDA runtime 13.2, driver 13.2
+	update cosine sim:			1.000000	(limit 0.99)
+N = 10240, seed = 1
+  rel L2, GPU float vs CPU double:	2.134e-07	(limit 1.0e-04)
+  max abs diff:				9.742e-04	at member 8836, episode 19
+  [diagnostic] CPU float vs double:	2.154e-07
+  [diagnostic] GPU float vs CPU float: 8.415e-08
+  result: PASS
+coarsened, N = 10240 (327680 episodes), seed = 1, 20 timed runs after 3 warm-up
+	min 2.0214 ms	median 2.0296 ms	max 2.0357 ms
+	median throughput: 40363.3 million episode-steps per second

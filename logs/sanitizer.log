@@ -1,0 +1,11 @@
+========= COMPUTE-SANITIZER
+GPU: NVIDIA L4 (sm_89), 58 SMs
+CUDA runtime 13.2, driver 13.2
+	update cosine sim:			1.000000	(limit 0.99)
+N = 100, seed = 1
+  rel L2, GPU float vs CPU double:	2.135e-07	(limit 1.0e-04)
+  max abs diff:				7.425e-04	at member 83, episode 8
+  [diagnostic] CPU float vs double:	2.121e-07
+  [diagnostic] GPU float vs CPU float: 1.104e-07
+  result: PASS
+========= ERROR SUMMARY: 0 errors

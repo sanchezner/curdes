@@ -1,0 +1,11 @@
+==WARNING== No metrics to collect found in sections.
+==PROF== Connected to process 2872506 (/blue/eel4930/s.orange/lab_5/rocket)
+==PROF== Profiling "baseline_kernel": 0%....50%....100% - 1 pass
+GPU: NVIDIA L4 (sm_89), 58 SMs
+CUDA runtime 13.2, driver 13.2
+baseline, N = 10240 (327680 episodes), seed = 1, 1 timed runs after 3 warm-up
+	min 1.1602 ms	median 1.1602 ms	max 1.1602 ms
+	median throughput: 70609.0 million episode-steps per second
+==PROF== Disconnected from process 2872506
+[2872506] rocket@127.0.0.1
+  baseline_kernel(const float *, float *, int, unsigned int, unsigned int, int) (2560, 1, 1)x(128, 1, 1), Context 1, Stream 7, Device 0, CC 8.9
