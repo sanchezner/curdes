@@ -1,0 +1,7 @@
+GPU: NVIDIA L4 (sm_89), 58 SMs
+CUDA runtime 13.2, driver 13.2
+L4 D2D copy ceiling (128 MB): median 1.1619 ms -> 231.0 GB/s
+CPU reference(double), N = 10240 (327680 episodes): 2617.38 ms
+GPU kernel 	median: 1.1739 ms (speedup vs CPU: 2229.7x)
+GPU end-to-end 	median: 1.4435 ms(PCIE H2D and D2H: 0.2697 ms, 18.7% of E2E)
+End-to-end speedup vs CPU: 1813.2x

@@ -371,6 +371,116 @@ static int run_train(int N, uint32_t seed, int generations) {
 	return 0;
 }
 
+static int run_analysis(int N, uint32_t seed, int reps) {
+	const uint32_t generation = 0;
+	const int warmup = 3;
+	const int total = N * episodes_per_member;
+
+	const size_t copy_bytes = 128ull * 1024 * 1024;
+	void* d_src = nullptr;
+	void* d_dst = nullptr;
+	cudaMalloc(&d_src, copy_bytes);
+	cudaMalloc(&d_dst, copy_bytes);
+	cudaMemset(d_src, 1, copy_bytes);
+
+	cudaEvent_t start, stop;
+	cudaEventCreate(&start);
+	cudaEventCreate(&stop);
+
+	for (int i = 0; i < warmup; i++) {
+		cudaMemcpy(d_dst, d_src, copy_bytes, cudaMemcpyDeviceToDevice);
+	}
+	cudaDeviceSynchronize();
+
+	std::vector<float> copy_ms(reps);
+	for (int r = 0; r < reps; r++) {
+		cudaEventRecord(start);
+		cudaMemcpy(d_dst, d_src, copy_bytes, cudaMemcpyDeviceToDevice);
+		cudaEventRecord(stop);
+		cudaEventSynchronize(stop);
+		cudaEventElapsedTime(&copy_ms[r], start, stop);
+	}
+
+	std::sort(copy_ms.begin(), copy_ms.end());
+	float med_copy_ms = copy_ms[reps / 2];
+	double copy_bw_gbs = (2.0 * static_cast<double>(copy_bytes)) / (med_copy_ms * 1e-3) / 1e9;
+
+	printf("L4 D2D copy ceiling (128 MB): median %.4f ms -> %.1f GB/s\n", med_copy_ms, copy_bw_gbs);
+
+	cudaFree(d_src);
+	cudaFree(d_dst);
+
+	std::vector<float> base = make_check_base(seed);
+	std::vector<float> weights = build_weights(base, seed, generation, N, Layout::MemberMajor);
+	std::vector<double> cpu_returns(total);
+
+	auto c0 = std::chrono::steady_clock::now();
+	for (int m = 0; m < N; m++) {
+		const float* wf = &weights[m * param_count];
+		double wd[param_count];
+
+		for (int p = 0; p < param_count; p++) {
+			wd[p] = wf[p];
+		}
+
+		for (int e = 0; e < episodes_per_member; e++) {
+			cpu_returns[m * episodes_per_member + e] = run_episode<double>(wd, seed, generation, e, default_steps);
+		}
+	}
+	auto c1 = std::chrono::steady_clock::now();
+	double cpu_ms = std::chrono::duration<double, std::milli>(c1 - c0).count();
+
+	float* d_weights = nullptr;
+	float* d_returns = nullptr;
+	size_t w_bytes = weights.size() * sizeof(float);
+	size_t r_bytes = total * sizeof(float);
+	cudaMalloc(&d_weights, w_bytes);
+	cudaMalloc(&d_returns, r_bytes);
+	std::vector<float> gpu_returns(total);
+
+	for (int i = 0; i < warmup; i++) {
+		cudaMemcpy(d_weights, weights.data(), w_bytes, cudaMemcpyHostToDevice);
+		launch_baseline(d_weights, d_returns, N, seed, generation, default_steps);
+		cudaMemcpy(gpu_returns.data(), d_returns, r_bytes, cudaMemcpyDeviceToHost);
+	}
+	cudaDeviceSynchronize();
+
+	std::vector<float> e2e_ms(reps);
+	std::vector<float> kern_ms(reps);
+	for (int r = 0; r < reps; r++) {
+		cudaEventRecord(start);
+		cudaMemcpy(d_weights, weights.data(), w_bytes, cudaMemcpyHostToDevice);
+		launch_baseline(d_weights, d_returns, N, seed, generation, default_steps);
+		cudaMemcpy(gpu_returns.data(), d_returns, r_bytes, cudaMemcpyDeviceToHost);
+		cudaEventRecord(stop);
+		cudaEventSynchronize(stop);
+		cudaEventElapsedTime(&e2e_ms[r], start, stop);
+
+		cudaEventRecord(start);
+		launch_baseline(d_weights, d_returns, N, seed, generation, default_steps);
+		cudaEventRecord(stop);
+		cudaEventSynchronize(stop);
+		cudaEventElapsedTime(&kern_ms[r], start, stop);
+	}
+	std::sort(e2e_ms.begin(), e2e_ms.end());
+	std::sort(kern_ms.begin(), kern_ms.end());
+
+	float med_e2e = e2e_ms[reps / 2];
+	float med_kern = kern_ms[reps / 2];
+	float med_pcie = med_e2e - med_kern;
+
+	printf("CPU reference(double), N = %d (%d episodes): %.2f ms\n", N, total, cpu_ms);
+	printf("GPU kernel 	median: %.4f ms (speedup vs CPU: %.1fx)\n", med_kern, cpu_ms / med_kern);
+	printf("GPU end-to-end 	median: %.4f ms(PCIE H2D and D2H: %.4f ms, %.1f%% of E2E)\n", med_e2e, med_pcie, 100.0f * med_pcie / med_e2e);
+	printf("End-to-end speedup vs CPU: %.1fx\n", cpu_ms / med_e2e);
+
+	cudaEventDestroy(start);
+	cudaEventDestroy(stop);
+	cudaFree(d_weights);
+	cudaFree(d_returns);
+	return 0;
+}
+
 static void print_device() {
 	int device = 0;
 	cudaDeviceProp prop;
@@ -500,6 +610,13 @@ int main(int argc, char** argv) {
 		}
 
 		return run_train(N, seed, generations);
+	}
+
+	if (std::strcmp(argv[1], "analysis") == 0) {
+		int N = (argc > 2 && argv[2][0] != '-') ? std::atoi(argv[2]) : 10240;
+		uint32_t seed = (argc > 3 && argv[3][0] != '-') ? static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 10)) : 1u;
+		int reps = (argc > 4 && argv[4][0] != '-') ? std::atoi(argv[4]) : 20;
+		return run_analysis(N, seed, reps);
 	}
 
 	printf("usage:\n"
