@@ -1,6 +1,7 @@
 # cuRDES: GPU-Accelerated Evolution Strategies for Reinforcement Learning Rocket Descent
 
 **Sanchezner Orange**
+
 December 9, 2026
 
 ## 1. Problem and Baseline
